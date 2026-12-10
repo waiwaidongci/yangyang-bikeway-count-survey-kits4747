@@ -13,10 +13,24 @@ Action = Callable[[sqlite3.Connection, dict], dict]
 
 
 class Application:
-    def __init__(self, path, configure, actions: Mapping[str, Action], replay_actions=None):
+    def __init__(self, path, configure, actions: Mapping[str, Action], replay_actions=None,
+                 read_actions=None):
         self.storage = Storage(path, configure)
         self.actions = dict(actions)
         self.replay_actions = set(self.actions if replay_actions is None else replay_actions)
+        # Read-only queries run in a deferred snapshot transaction without taking the
+        # write lock or appending an audit row, so concurrent stocktake callers scale.
+        self.read_actions = frozenset(read_actions or ())
+
+    def _translate(self, exc):
+        if isinstance(exc, (ValueError, KeyError, TypeError)):
+            return ServiceError(422, "invalid_action_input", str(exc))
+        if isinstance(exc, sqlite3.IntegrityError):
+            return ServiceError(409, "state_conflict", "Input conflicts with stored state")
+        if isinstance(exc, sqlite3.OperationalError):
+            if getattr(exc, "sqlite_errorname", "") in {"SQLITE_BUSY", "SQLITE_LOCKED"}:
+                return ServiceError(503, "database_busy", "State is busy. Retry the request.")
+        return None
 
     def dispatch(self, action, data, request_id=None):
         operation = self.actions.get(action)
@@ -27,6 +41,10 @@ class Application:
         if action not in self.replay_actions:
             request_id = None  # Recheck volatile state and permission changes.
         digest = payload_hash(data)
+
+        if action in self.read_actions and request_id is None:
+            return self._dispatch_read(operation, data)
+
         with self.storage.connection() as db:
             try:
                 with self.storage.transaction(db):
@@ -51,13 +69,35 @@ class Application:
                             (request_id, action, digest, serialized),
                         )
                     return json.loads(serialized), False
-            except (ValueError, KeyError, TypeError) as exc:
-                raise ServiceError(422, "invalid_action_input", str(exc)) from exc
-            except sqlite3.IntegrityError as exc:
-                raise ServiceError(409, "state_conflict", "Input conflicts with stored state") from exc
-            except sqlite3.OperationalError as exc:
-                if getattr(exc, "sqlite_errorname", "") in {"SQLITE_BUSY", "SQLITE_LOCKED"}:
-                    raise ServiceError(503, "database_busy", "State is busy. Retry the request.") from exc
+            except ServiceError:
+                raise
+            except Exception as exc:
+                translated = self._translate(exc)
+                if translated is not None:
+                    raise translated from exc
+                raise
+
+    def _dispatch_read(self, operation, data):
+        with self.storage.connection() as db:
+            try:
+                # A deferred read transaction gives one consistent snapshot for the
+                # action's several SELECTs while remaining concurrent with writers.
+                db.execute("BEGIN")
+                try:
+                    result = operation(db, data)
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    raise
+                if not isinstance(result, dict):
+                    raise TypeError("Read action returned a non-object result")
+                return result, False
+            except ServiceError:
+                raise
+            except Exception as exc:
+                translated = self._translate(exc)
+                if translated is not None:
+                    raise translated from exc
                 raise
 
     def recent_actions(self, limit=25):

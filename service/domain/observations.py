@@ -128,6 +128,31 @@ def known_inventory(db, frame):
     return {item["id"]: item for item in inputs.rows(db, row["label"])}
 
 
+def tally_boxes(catalog, rows):
+    """Count distinct physical boxes referenced by a frame against the catalog.
+
+    A new label repeated on several runs/events is one box; this is the stocktake
+    count used by the diagnostic interface so two trips never become two boxes.
+    """
+    catalog_ids = set(catalog)
+    observed = {}
+    for row in rows:
+        entry = observed.setdefault(row["box"], {"id": row["box"], "known": row["box"] in catalog_ids,
+                                                 "sightings": 0, "events": [], "channels": set()})
+        entry["sightings"] += 1
+        entry["events"].append(row["event"])
+        entry["channels"].add(row["channel"])
+    boxes = []
+    for box_id in sorted(observed):
+        entry = observed[box_id]
+        boxes.append({"id": box_id, "known": entry["known"], "sightings": entry["sightings"],
+                      "events": entry["events"], "channels": sorted(entry["channels"])})
+    unknown = [dict(box) for box in boxes if not box["known"]]
+    return {"catalog_box_count": len(catalog_ids), "observed_box_count": len(boxes),
+            "known_observed_box_count": sum(box["known"] for box in boxes),
+            "unknown_box_count": len(unknown), "unknown_boxes": unknown, "boxes": boxes}
+
+
 def streams(db, data):
     inputs.fields(data, (), ("limit", "inventory_version"))
     limit = inputs.number(data.get("limit", 15), "limit", 1, 100)

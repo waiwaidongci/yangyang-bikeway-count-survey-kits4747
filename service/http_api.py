@@ -84,6 +84,26 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 raise ServiceError(400, "invalid_limit", "Use one limit between 1 and 100") from exc
             return 200, {"events": app.recent_actions(limit)}
+        if target.path == "/v1/inventory-count":
+            try:
+                values = parse_qs(target.query, max_num_fields=4, keep_blank_values=True)
+                allowed = {"limit", "inventory_version"}
+                if set(values) - allowed or any(len(v) > 1 for v in values.values()):
+                    raise ValueError("unexpected query")
+                params = {}
+                if "limit" in values:
+                    params["limit"] = int(values["limit"][0])
+                    if not 1 <= params["limit"] <= 100:
+                        raise ValueError("limit out of range")
+                if "inventory_version" in values:
+                    params["inventory_version"] = int(values["inventory_version"][0])
+                    if params["inventory_version"] < 1:
+                        raise ValueError("version out of range")
+            except ValueError as exc:
+                raise ServiceError(400, "invalid_inventory_query",
+                                   "Use limit 1–100 and a positive inventory_version") from exc
+            result, _replayed = app.dispatch("inventory-count", params)
+            return 200, {"result": result}
         raise ServiceError(404, "not_found", "Unknown endpoint")
 
     def post_route(self):

@@ -1,0 +1,80 @@
+{
+  "sheet": "relabel-batch-20261210-07",
+  "description": "湾东绿道人工普查配套盒换标单：本批 7 只盒已贴新号 XH-01..XH-07，旧号为 JH-A..JH-G。换标时产生 5 套可能的新旧号对照，概率为库管与夜班共同估计；旧号只有开盒后才能读到。开盒上限档位按 1..7 逐档评估，推荐档为 K=3。",
+  "new_labels": ["XH-01", "XH-02", "XH-03", "XH-04", "XH-05", "XH-06", "XH-07"],
+  "old_labels": ["JH-A", "JH-B", "JH-C", "JH-D", "JH-E", "JH-F", "JH-G"],
+  "cap_tiers": [1, 2, 3, 4, 5, 6, 7],
+  "selected_cap": 3,
+  "candidate_maps": [
+    {
+      "id": "map-base",
+      "label": "对照一：誊写无误的顺号表（可能性最高）",
+      "probability": 0.55,
+      "mapping": {
+        "XH-01": "JH-A",
+        "XH-02": "JH-B",
+        "XH-03": "JH-C",
+        "XH-04": "JH-D",
+        "XH-05": "JH-E",
+        "XH-06": "JH-F",
+        "XH-07": "JH-G"
+      }
+    },
+    {
+      "id": "map-cycle-cde",
+      "label": "对照二：XH-03/04/05 与 JH-C/D/E 循环错贴",
+      "probability": 0.15,
+      "mapping": {
+        "XH-01": "JH-A",
+        "XH-02": "JH-B",
+        "XH-03": "JH-D",
+        "XH-04": "JH-E",
+        "XH-05": "JH-C",
+        "XH-06": "JH-F",
+        "XH-07": "JH-G"
+      }
+    },
+    {
+      "id": "map-three-swaps",
+      "label": "对照三：01-02、03-04、06-07 三对新旧号互换",
+      "probability": 0.10,
+      "mapping": {
+        "XH-01": "JH-B",
+        "XH-02": "JH-A",
+        "XH-03": "JH-D",
+        "XH-04": "JH-C",
+        "XH-05": "JH-E",
+        "XH-06": "JH-G",
+        "XH-07": "JH-F"
+      }
+    },
+    {
+      "id": "map-two-swaps",
+      "label": "对照四：仅 03-04、06-07 两对互换",
+      "probability": 0.12,
+      "mapping": {
+        "XH-01": "JH-A",
+        "XH-02": "JH-B",
+        "XH-03": "JH-D",
+        "XH-04": "JH-C",
+        "XH-05": "JH-E",
+        "XH-06": "JH-G",
+        "XH-07": "JH-F"
+      }
+    },
+    {
+      "id": "map-swap-cycle",
+      "label": "对照五：03-04 互换且 05-06-07 循环错贴",
+      "probability": 0.08,
+      "mapping": {
+        "XH-01": "JH-A",
+        "XH-02": "JH-B",
+        "XH-03": "JH-D",
+        "XH-04": "JH-C",
+        "XH-05": "JH-G",
+        "XH-06": "JH-E",
+        "XH-07": "JH-F"
+      }
+    }
+  ]
+}

@@ -44,11 +44,18 @@ def clashes(group):
 
 def analyze(catalog, rows):
     problems, by_box, by_channel = [], defaultdict(list), defaultdict(list)
+    # Unknown boxes are stocktaking identities: the same new label seen on several
+    # trips/events is one unfamiliar physical box, not one incident per run.
+    unknown = {}
     for row in rows:
         event = row["event"]
         box = catalog.get(row["box"])
         if box is None:
-            problems.append(diag.finding("unknown_box", event, 1, {"box": row["box"]}))
+            sighting = unknown.setdefault(row["box"], {"occurrences": 0, "sightings": []})
+            sighting["occurrences"] += 1
+            sighting["sightings"].append({"event": event, "channel": row["channel"],
+                                          "activity": row["activity"], "site": row["site"],
+                                          "start_at": row["start_at"], "end_at": row["end_at"]})
             continue
         if row["channel"] not in box["channels"]:
             problems.append(diag.finding("channel_unsupported", event, 1, {"box": row["box"], "channel": row["channel"]}))
@@ -59,6 +66,11 @@ def analyze(catalog, rows):
             problems.append(diag.finding("frame_rate", event, row["frames"] - cap, {"frames": row["frames"], "capacity": cap}))
         by_box[box["id"]].append(row)
         by_channel[(box["hub"], row["channel"])].append(row)
+    for box_id in sorted(unknown):
+        sighting = unknown[box_id]
+        problems.append(diag.finding("unknown_box", box_id, sighting["occurrences"],
+                                    {"box": box_id, "occurrence_count": sighting["occurrences"],
+                                     "sightings": sighting["sightings"]}))
     for rule, groups in (("box_exclusive", by_box), ("channel_exclusive", by_channel)):
         for items in groups.values():
             for a, b, seconds in clashes(items):
@@ -87,7 +99,39 @@ def overlap(a, b):
     return a["start_at"] < b["end_at"] and b["start_at"] < a["end_at"]
 
 
-def choices(catalog, rows, request, at):
+def calibration_allows(box, end_at, opening=None):
+    """Return ``(allowed, reason)`` for a box at a station window end.
+
+    The catalog ``tested_until`` is the baseline.  A posted opening record is the
+    newer evidence from the relabel inspection: an expired/unknown observation
+    withholds the box as still-possibly-expired, and a valid observation must
+    cover the whole station window.
+    """
+    if end_at > box["tested_until"]:
+        return False, "catalog_calibration_expired"
+    if not opening:
+        return True, None
+    state = opening.get("calibration_state")
+    if state == "expired":
+        return False, OPENING_HOLD_REASON_EXPIRED
+    if state != "valid":
+        return False, OPENING_HOLD_REASON_UNVERIFIED
+    until = opening.get("calibrated_until")
+    if until is None:
+        until = box["tested_until"]
+    if end_at > until:
+        return False, OPENING_HOLD_REASON_WINDOW
+    return True, None
+
+
+OPENING_HOLD_REASON_EXPIRED = "opening_record_reports_expired"
+OPENING_HOLD_REASON_UNVERIFIED = "calibration_unverified_after_opening"
+OPENING_HOLD_REASON_WINDOW = "opening_calibration_window_too_short"
+OPENING_HOLD_REASONS = {OPENING_HOLD_REASON_EXPIRED, OPENING_HOLD_REASON_UNVERIFIED,
+                        OPENING_HOLD_REASON_WINDOW}
+
+
+def choices(catalog, rows, request, at, opening_state=None, holds=None):
     demands = request["stations"]
     taken = [{"box": row["box"], "hub": catalog[row["box"]]["hub"], "channel": row["channel"],
               "start_at": row["start_at"], "end_at": row["end_at"]} for row in rows if row["box"] in catalog]
@@ -97,9 +141,19 @@ def choices(catalog, rows, request, at):
         if station["start_at"] < at:
             continue
         for box in catalog.values():
-            if box["battery"] < request["minimum_battery"] or station["end_at"] > box["tested_until"]:
+            if box["battery"] < request["minimum_battery"]:
                 continue
             if box["hub"] != station["hub"] or station["channel"] not in box["channels"] or box["firmware"] != station["firmware"]:
+                continue
+            allowed, reason = calibration_allows(
+                box, station["end_at"], (opening_state or {}).get(box["id"]))
+            if not allowed:
+                if holds is not None and reason in OPENING_HOLD_REASONS:
+                    record = (opening_state or {}).get(box["id"]) or {}
+                    holds[f"{name}:{box['id']}"] = {
+                        "box": box["id"], "station": name, "reason": reason,
+                        "record_id": record.get("record_id"),
+                        "calibration_state": record.get("calibration_state")}
                 continue
             if any(overlap(station, row) and (row["box"] == box["id"] or (row["hub"], row["channel"]) == (box["hub"], station["channel"])) for row in taken):
                 continue
@@ -108,8 +162,8 @@ def choices(catalog, rows, request, at):
     return eligible
 
 
-def rank(catalog, rows, request, at):
-    eligible = choices(catalog, rows, request, at)
+def rank(catalog, rows, request, at, opening_state=None, holds=None):
+    eligible = choices(catalog, rows, request, at, opening_state, holds)
     if any(not available for available in eligible.values()):
         return []
     names = sorted(eligible, key=lambda name: (len(eligible[name]), name))

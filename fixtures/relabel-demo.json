@@ -1,0 +1,187 @@
+[
+  {
+    "action": "stage-counter-boxes",
+    "data": {
+      "feed": "relabel-kits",
+      "rows": [
+        {"id": "XH-01", "channels": ["ch-a"], "firmware": "stable", "tested_until": 1796770000,
+         "battery": 90, "frames_per_minute": 120, "hub": "foreshore"},
+        {"id": "XH-02", "channels": ["ch-a"], "firmware": "stable", "tested_until": 1796770000,
+         "battery": 80, "frames_per_minute": 120, "hub": "foreshore"},
+        {"id": "XH-03", "channels": ["ch-a"], "firmware": "stable", "tested_until": 1796770000,
+         "battery": 70, "frames_per_minute": 120, "hub": "foreshore"}
+      ]
+    },
+    "expect": {"accepted": 3}
+  },
+  {
+    "action": "publish-survey-box-catalog",
+    "data": {"feed": "relabel-kits", "expected_version": 0, "reason": "换标批次目录"},
+    "expect": {"version": 1}
+  },
+  {
+    "action": "measure-survey-channel-usage",
+    "data": {
+      "stream": "relabel-round",
+      "inventory_version": 1,
+      "revision": 1,
+      "observed_at": 1796760000,
+      "measurements": [
+        {"event": "early-check", "box": "XH-01", "channel": "ch-a", "activity": "count",
+         "site": "pad", "start_at": 1796750000, "end_at": 1796750300, "frames": 60}
+      ]
+    },
+    "expect": {"revision": 1, "incident_count": 0}
+  },
+  {
+    "action": "plan-relabel-inspection",
+    "data": {
+      "sheet": "tiny-sheet",
+      "new_labels": ["N-1", "N-2", "N-3"],
+      "old_labels": ["O-1", "O-2", "O-3"],
+      "cap_tiers": [1, 2, 3],
+      "selected_cap": 2,
+      "candidate_maps": [
+        {"id": "A", "probability": 0.5, "mapping": {"N-1": "O-1", "N-2": "O-2", "N-3": "O-3"}},
+        {"id": "B", "probability": 0.25, "mapping": {"N-1": "O-2", "N-2": "O-1", "N-3": "O-3"}},
+        {"id": "C", "probability": 0.15, "mapping": {"N-1": "O-1", "N-2": "O-3", "N-3": "O-2"}},
+        {"id": "D", "probability": 0.1, "mapping": {"N-1": "O-3", "N-2": "O-2", "N-3": "O-1"}}
+      ]
+    },
+    "expect": {"box_count": 3, "candidate_table_count": 4, "minimum_worst_case_openings": 2,
+               "selected_cap": 2, "selected_expected_openings": 1.6}
+  },
+  {
+    "action": "measure-survey-channel-usage",
+    "data": {
+      "stream": "trip-a",
+      "inventory_version": 1,
+      "revision": 1,
+      "observed_at": 1796761000,
+      "measurements": [
+        {"event": "run-a", "box": "XH-NEW-9", "channel": "ch-a", "activity": "count",
+         "site": "pad", "start_at": 1796760400, "end_at": 1796760700, "frames": 10}
+      ]
+    },
+    "expect": {"revision": 1, "incident_count": 1, "opened": 1}
+  },
+  {
+    "action": "measure-survey-channel-usage",
+    "data": {
+      "stream": "trip-b",
+      "inventory_version": 1,
+      "revision": 1,
+      "observed_at": 1796765000,
+      "measurements": [
+        {"event": "run-b", "box": "XH-NEW-9", "channel": "ch-a", "activity": "count",
+         "site": "pad", "start_at": 1796764400, "end_at": 1796764700, "frames": 10}
+      ]
+    },
+    "expect": {"revision": 1, "incident_count": 1, "opened": 1}
+  },
+  {
+    "action": "list-inventory-incidents",
+    "data": {},
+    "expect": {"total_open_incidents": 1, "unknown_box_count": 1, "per_stream_open_incident_sum": 2}
+  },
+  {
+    "action": "inventory-count",
+    "data": {},
+    "expect": {"catalog_box_count": 3, "trip_count": 3, "observed_box_count": 2,
+               "unknown_box_count": 1}
+  },
+  {
+    "action": "recall-bikeway-count-kits",
+    "data": {
+      "request_id": "plan-before",
+      "stream": "relabel-round",
+      "stations": [
+        {"site": "footfall", "hub": "foreshore", "channel": "ch-a", "firmware": "stable",
+         "start_at": 1796761200, "end_at": 1796762200}
+      ],
+      "minimum_battery": 60
+    },
+    "expect": {"status": "ready", "revision": 1}
+  },
+  {
+    "action": "record-box-openings",
+    "data": {"record_id": "open-001", "box": "XH-01", "opened_at": 1796760500,
+             "arrived_at": 1796763000, "old_label": "JH-A",
+             "calibration": {"state": "unknown"}, "note": "开盒见旧号，校准贴无法辨认"},
+    "expect": {"accepted": true, "replayed": false, "calibration_state": "unknown"}
+  },
+  {
+    "action": "record-box-openings",
+    "data": {"record_id": "open-002", "box": "XH-02", "opened_at": 1796760600,
+             "arrived_at": 1796763100, "old_label": "JH-B",
+             "calibration": {"state": "expired"}, "note": "校准已过期"},
+    "expect": {"accepted": true, "replayed": false, "calibration_state": "expired"}
+  },
+  {
+    "action": "record-box-openings",
+    "data": {"record_id": "open-003", "box": "XH-03", "opened_at": 1796760700,
+             "arrived_at": 1796763200, "old_label": "JH-C",
+             "calibration": {"state": "valid", "calibrated_until": 1796770000},
+             "note": "开盒后当场复检合格"},
+    "expect": {"accepted": true, "replayed": false, "calibration_state": "valid"}
+  },
+  {
+    "action": "preview-calibration-holds",
+    "data": {
+      "stations": [
+        {"site": "footfall", "hub": "foreshore", "channel": "ch-a", "firmware": "stable",
+         "start_at": 1796761200, "end_at": 1796762200}
+      ],
+      "minimum_battery": 60
+    },
+    "expect": {"withheld_count": 2}
+  },
+  {
+    "action": "recall-bikeway-count-kits",
+    "data": {
+      "request_id": "plan-after-late",
+      "stream": "relabel-round",
+      "stations": [
+        {"site": "footfall", "hub": "foreshore", "channel": "ch-a", "firmware": "stable",
+         "start_at": 1796761200, "end_at": 1796762200}
+      ],
+      "minimum_battery": 60
+    },
+    "expect": {"status": "ready",
+      "calibration_holds": [
+        {"box": "XH-01", "station": "footfall", "reason": "calibration_unverified_after_opening",
+         "record_id": "open-001", "calibration_state": "unknown"},
+        {"box": "XH-02", "station": "footfall", "reason": "opening_record_reports_expired",
+         "record_id": "open-002", "calibration_state": "expired"}
+      ]}
+  },
+  {
+    "action": "release-survey-kit",
+    "data": {
+      "receipt": "R1", "request_id": "plan-before", "operator": "night-team",
+      "option_id": "XH-01", "released_at": 1796760500
+    },
+    "error": 409
+  },
+  {
+    "action": "record-box-openings",
+    "data": {"record_id": "open-004", "box": "XH-01", "opened_at": 1796764000,
+             "arrived_at": 1796764200,
+             "calibration": {"state": "valid", "calibrated_until": 1796780000},
+             "note": "夜班补传复检合格记录"},
+    "expect": {"accepted": true, "replayed": false, "calibration_state": "valid"}
+  },
+  {
+    "action": "release-survey-kit",
+    "data": {
+      "receipt": "R1", "request_id": "plan-before", "operator": "night-team",
+      "option_id": "XH-01", "released_at": 1796760500
+    },
+    "expect": {"status": "released", "revision": 1}
+  },
+  {
+    "action": "inspect-release",
+    "data": {"receipt": "R1"},
+    "expect": {"current_validity": "ready"}
+  }
+]

@@ -71,6 +71,7 @@ def report(db, frame, analyze):
         totals[item["rule"]] += item["residual"]
     results = frame.describe() | {"violations": sorted(measurements, key=lambda item: (item["rule"], item["subject"])),
                                   "incident_count": len(current), "counts_by_rule": dict(tally), "residuals_by_rule": dict(totals),
+                                  "inventory_count": observations.tally_boxes(inventory, frame.rows),
                                   "opened": sum(action == "open" for _, action, _ in changes),
                                   "closed": sum(action == "close" for _, action, _ in changes),
                                   "updated": sum(action == "update" for _, action, _ in changes)}
@@ -133,10 +134,101 @@ def open_by_inventory(db, data):
     version = inputs.number(data.get("inventory_version", inputs.active(db)["version"]), "inventory_version", 1, 2**62)
     current = observations.streams(db, {"limit": limit, "inventory_version": version})["streams"]
     active = []
+    findings = []
     for frame in current:
         report = get(db, frame["stream"], frame["revision"])
         if report["incident_count"]:
             active.append({"stream": frame["stream"], "revision": frame["revision"],
                            "by_rule": report["counts_by_rule"], "incident_count": report["incident_count"]})
+        for item in report["violations"]:
+            findings.append({"stream": frame["stream"], "revision": frame["revision"], "item": item})
+    # The same physical invariant (same rule and subject) reported by several trips
+    # is one open inventory issue.  In particular one relabeled new box seen on two
+    # runs must not be counted as two unfamiliar boxes.
+    distinct = {}
+    for entry in findings:
+        item = entry["item"]
+        key = (item["rule"], item["subject"])
+        bucket = distinct.setdefault(key, {"rule": item["rule"], "subject": item["subject"],
+                                          "residual": item["residual"], "streams": [],
+                                          "revisions": [], "evidence": item["evidence"]})
+        bucket["streams"].append(entry["stream"])
+        bucket["revisions"].append(entry["revision"])
+    unknown_boxes = []
+    for bucket in distinct.values():
+        if bucket["rule"] == "unknown_box":
+            unknown_boxes.append({"box": bucket["subject"], "streams": sorted(set(bucket["streams"])),
+                                  "trip_reports": len(bucket["streams"]),
+                                  "occurrence_residual": bucket["residual"],
+                                  "evidence": bucket["evidence"]})
+    unknown_boxes.sort(key=lambda item: item["box"])
+    per_stream_total = sum(report["incident_count"] for report in active)
     return {"inventory_version": version, "streams_with_incidents": active,
-            "total_open_incidents": sum(report["incident_count"] for report in active)}
+            "total_open_incidents": len(distinct),
+            "per_stream_open_incident_sum": per_stream_total,
+            "distinct_open_incidents": len(distinct),
+            "unknown_box_count": len(unknown_boxes), "unknown_boxes": unknown_boxes}
+
+
+def stocktake(db, data):
+    """Cross-trip stocktake count for the active (or requested) catalog version."""
+    inputs.fields(data, (), ("inventory_version", "limit"))
+    limit = inputs.number(data.get("limit", 100), "limit", 1, 100)
+    version = inputs.number(data.get("inventory_version", inputs.active(db)["version"]),
+                            "inventory_version", 1, 2**62)
+    publication = db.execute("SELECT label FROM feed_publications WHERE version=?", (version,)).fetchone()
+    if publication is None:
+        raise ServiceError(404, "inventory_version_unknown", f"No catalog publication version {version}")
+    catalog = {item["id"]: item for item in inputs.rows(db, publication["label"])}
+    rows = db.execute("""
+        SELECT f.stream AS stream, f.revision AS revision, f.at AS at,
+               f.measurements AS measurements, r.results AS results
+        FROM measurement_frames f
+        LEFT JOIN invariant_reports r ON r.stream = f.stream AND r.revision = f.revision
+        WHERE NOT EXISTS (
+            SELECT 1 FROM measurement_frames b
+            WHERE b.stream = f.stream AND b.revision > f.revision
+        ) AND f.inventory_version = ?
+        ORDER BY f.at DESC, f.stream ASC LIMIT ?
+    """, (version, limit)).fetchall()
+    merged = {}
+    trips = []
+    open_rules = Counter()
+    distinct_findings = set()
+    for row in rows:
+        frame_rows = json.loads(row["measurements"])
+        tally = observations.tally_boxes(catalog, frame_rows)
+        report = json.loads(row["results"]) if row["results"] else None
+        incident_count = report["incident_count"] if report else 0
+        trips.append({"stream": row["stream"], "revision": row["revision"], "observed_at": row["at"],
+                      "measurement_count": len(frame_rows), "incident_count": incident_count})
+        if report:
+            open_rules.update(report["counts_by_rule"])
+            for item in report["violations"]:
+                distinct_findings.add((item["rule"], item["subject"]))
+        for box in tally["boxes"]:
+            bucket = merged.setdefault(box["id"], {"id": box["id"], "known": box["known"],
+                                                 "sightings": 0, "events": [], "channels": set(),
+                                                 "trips": set()})
+            bucket["sightings"] += box["sightings"]
+            bucket["events"].extend(box["events"])
+            bucket["channels"].update(box["channels"])
+            bucket["trips"].add(row["stream"])
+    boxes = []
+    unknown_boxes = []
+    for box_id in sorted(merged):
+        bucket = merged[box_id]
+        item = {"id": box_id, "known": bucket["known"], "sightings": bucket["sightings"],
+                "events": bucket["events"], "channels": sorted(bucket["channels"]),
+                "trips": sorted(bucket["trips"])}
+        boxes.append(item)
+        if not item["known"]:
+            unknown_boxes.append(item)
+    return {"inventory_version": version, "catalog_feed": publication["label"],
+            "catalog_box_count": len(catalog), "trip_count": len(trips),
+            "observed_box_count": len(boxes),
+            "known_observed_box_count": sum(box["known"] for box in boxes),
+            "unknown_box_count": len(unknown_boxes), "unknown_boxes": unknown_boxes,
+            "boxes": boxes, "trips": trips,
+            "distinct_open_incidents": len(distinct_findings),
+            "open_incidents_by_rule": dict(open_rules)}

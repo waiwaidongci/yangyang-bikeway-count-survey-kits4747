@@ -13,9 +13,14 @@ python3 -m service --db state/demo.sqlite3 audit
 python3 -m service --db state/demo.sqlite3 snapshot state/demo-backup.sqlite3
 python3 -m service inspect-snapshot state/demo-backup.sqlite3
 python3 -m service --db state/live.sqlite3 serve
+python3 -m service --db state/relabel-demo.sqlite3 demo --scenario fixtures/relabel-demo.json
+python3 scripts/relabel_report.py
+python3 scripts/check_concurrency.py
 ```
 
 使用 Python 3.11.2。已有 pytest 的环境也可以运行 `pytest -q`。`demo` 读取 `fixtures/demo.json` 并校验每一步的响应。首次演示使用新的 SQLite 路径，下一次完整演示可换一个路径。每个业务动作都是 CLI 子命令，可用 `--input` 接收 JSON 文件或标准输入。`snapshot` 如遇同名目标会返回结构化冲突，`inspect-snapshot --sha256` 可核对预期摘要。
+
+换标批次的开盒优化、跨趟盘点去重、晚到开盒记录的借盒扣下与四人并发性能验收，见[换标查验方案](docs/RELABEL-INSPECTION.md)；换标单样例为 `fixtures/relabel-sheet.json`，18 步端到端场景为 `fixtures/relabel-demo.json`。
 
 ## 容器运行
 
@@ -35,7 +40,7 @@ Compose 默认绑定本机端口 19907，可用 `API_PORT` 覆盖。`SEARCH_DB` 
 service/             业务服务包
   __main__.py       运行 python3 -m service 的入口
   cli.py            argparse 子命令及 JSON 输入
-  application.py    事务分发、重试回执和审计记录
+  application.py    事务分发、重试回执、审计记录与只读快速路径
   http_api.py       ThreadingHTTPServer 接口与错误响应
   storage.py        建表、SQLite WAL 和事务管理
   maintenance.py   SQLite 快照与摘要校验命令
@@ -43,24 +48,28 @@ service/             业务服务包
   snapshot_report.py  备份完整性、摘要与表行数
   domain/           持久化业务状态、约束和计算
     counter_kits.py    Assign portable counters to survey stations without overlapping calibration or channels.
-    diagnostics.py     Turn derived invariant violations into replayable opening and closure events.
+    diagnostics.py     Turn derived invariant violations into replayable opening and closure events; cross-trip stocktake counts.
     dispatches.py      Create recommendations against a precise evidence revision and release only current clean plans.
     inventory.py       Compile source rows into immutable releases and activate them conditionally.
     observations.py    Ingest ordered, immutable snapshots of measurements made during one operation.
+    relabel.py         Exact capped expected-opening DP for probabilistic old/new label sheets and inspection policies.
+    openings.py        Late box-opening ledger; calibration-risk withholding and release guard.
     workflow.py        Connect measured operation evidence to incident reports and live decisions.
 tests/               领域规则、持久化、HTTP 与 CLI 的回归测试
-fixtures/            演示步骤及可复用业务示例输入
-docs/                API、运维与业务操作步骤
+fixtures/            演示步骤及可复用业务示例输入（含 relabel-sheet.json、relabel-demo.json）
+docs/                API、运维与业务操作步骤（含 RELABEL-INSPECTION.md 换标查验方案）
 examples/            可执行的 HTTP 请求样例
+scripts/             换标报告生成与四人并发盘点性能校验脚本
 Dockerfile           Python 3.11.2 slim 镜像构建
 compose.yaml         本机 API 服务、健康检查和 SQLite 命名卷
 requirements.txt     依赖清单
 pyproject.toml       Python 版本及项目元数据
-Makefile             test、demo 和 run 快捷命令
+Makefile             test、demo、relabel-demo、bench 和 run 快捷命令
 ```
 
 ## 操作资料
 
 - [HTTP 接口](docs/API.md)与[HTTP 示例请求](examples/actions.http)
 - [端到端演示](docs/SCENARIO.md)
+- [换标查验方案：分档开盒优化、盘点修复、晚到记录扣下与并发验收](docs/RELABEL-INSPECTION.md)
 - [备份与恢复](docs/OPERATIONS.md)

@@ -39,6 +39,10 @@ class Storage:
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA foreign_keys=ON")
+            # WAL + NORMAL is safe for committed transactions and avoids an fsync
+            # per read-only audit commit, keeping four concurrent stocktake queries fast.
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute("PRAGMA temp_store=MEMORY")
             yield db
         finally:
             db.close()

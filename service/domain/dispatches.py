@@ -3,7 +3,7 @@ import json
 
 from ..codec import encode, payload_hash
 from ..errors import ServiceError
-from . import diagnostics, inventory as inputs, observations
+from . import diagnostics, inventory as inputs, observations, openings
 
 
 REQUEST = ("stream", "request_id")
@@ -55,9 +55,14 @@ def compose(db, data, rule):
     if health["incident_count"]:
         options = []
         reason = "invariant_hold"
+        calibration_holds = []
     else:
-        options = rule.rank(inventory, frame.rows, request, frame.at)
+        opening_state = openings.latest_state(db)
+        holds = {}
+        options = rule.rank(inventory, frame.rows, request, frame.at,
+                           opening_state=opening_state, holds=holds)
         reason = "ready" if options else "no_match"
+        calibration_holds = sorted(holds.values(), key=lambda item: (item["station"], item["box"]))
     seen = set()
     for item in options:
         if not isinstance(item["id"], str) or not 1 <= len(item["id"]) <= 260 or item["id"] in seen:
@@ -65,7 +70,8 @@ def compose(db, data, rule):
         seen.add(item["id"])
     report = {"request_id": identity, "stream": stream, "revision": frame.revision, "inventory_version": active["version"],
               "status": reason, "options": options, "incident_count": health["incident_count"],
-              "open_rules": sorted(health["counts_by_rule"]), "frame_digest": frame.digest}
+              "open_rules": sorted(health["counts_by_rule"]), "frame_digest": frame.digest,
+              "calibration_holds": calibration_holds}
     db.execute("INSERT INTO dispatch_proposals VALUES (?, ?, ?, ?, ?, ?, ?)",
                (identity, stream, frame.revision, checksum, active["version"], encode(request), encode(report)))
     return report
@@ -113,6 +119,8 @@ def release(db, data):
         raise ServiceError(404, "option_unknown", "No such option in the recommendation")
     if "release_until" in candidate and at > candidate["release_until"]:
         raise ServiceError(409, "option_window_elapsed", "The selected option has already reached its start window")
+    # Late opening records booked after the proposal was composed can newly withhold a box.
+    openings.guard_release(db, row, candidate)
     db.execute("INSERT INTO release_register VALUES (?, ?, ?, ?, ?)", (receipt, identity, operator, at, encode(candidate)))
     written = db.execute("SELECT * FROM release_register WHERE receipt=?", (receipt,)).fetchone()
     return public_receipt(written, row)

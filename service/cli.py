@@ -64,7 +64,8 @@ def main(argv=None):
             result = maintenance.execute(args)
         else:
             app = Application(args.db, workflow.configure, workflow.ACTIONS,
-                              getattr(workflow, "REPLAY_ACTIONS", ()))
+                              getattr(workflow, "REPLAY_ACTIONS", ()),
+                              read_actions=getattr(workflow, "READ_ACTIONS", frozenset()))
             match args.command:
                 case "serve":
                     serve(app, args.host, args.port)
